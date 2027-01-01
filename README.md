@@ -67,7 +67,7 @@ Toetsen **1-4** = spelers, **spatie/enter** = quizmaster, **Esc** = stoppen.
 
 ## Zo werkt het spel
 
-Per vraag staan de vraag en de antwoorden A-D op het scherm en loopt een timer van **20 seconden**.
+Elke vraag begint met een **aftelling van 3 seconden** ("Maak je klaar!", 3-2-1 met drie pieptonen): de vraag is dan nog verborgen en de knoppen doen niets, zodat niemand kan voorschieten. Daarna verschijnen de vraag en de antwoorden A-D en gaat een timer van **20 seconden** lopen. De aftelling komt na de startknop van de quizmaster en na elke "volgende vraag", niet bij een retry (de vraag staat dan al in beeld). Tijd en gedrag aanpassen kan met `START_DELAY_SECONDS` (0 = uit) en `DELAY_EVERY_QUESTION` (False = alleen voor de eerste vraag) in `config.py`.
 
 1. **Eerste drukker**: wie als eerste op zijn knop drukt mag antwoorden. Zijn LED gaat branden, de rand van het scherm krijgt zijn kleur, de andere knoppen doen niets meer. Er is dan nog niets gekozen.
 2. **Kiezen met korte drukken**: elke korte druk op dezelfde knop kiest het volgende antwoord (eerste druk = A, dan B, C, D, weer A, ...). Je hoeft niets vast te houden.
@@ -75,7 +75,7 @@ Per vraag staan de vraag en de antwoorden A-D op het scherm en loopt een timer v
 4. **Goed**: +1 punt, LED knippert. De quizmaster drukt op zijn knop voor de volgende vraag.
 5. **Fout of tijd om**: is de timer om terwijl je al een antwoord markeerde, dan telt die markering. Heb je nog niets gekozen, dan ben je te laat. In beide gevallen ben je af voor deze vraag en gaat je LED uit. De quizmaster drukt op zijn knop = **retry**: de timer start opnieuw op 20 s en **alleen de andere spelers** mogen antwoorden (hun LED's knipperen langzaam). Een fout gekozen antwoord vervalt voor de rest. Het goede antwoord blijft verborgen tot de vraag klaar is.
 6. Niemand meer over, of niemand drukt binnen 20 s: het goede antwoord verschijnt, de quizmaster drukt voor de volgende vraag.
-7. Een spel heeft maximaal **50 vragen** (standaard 50; minder mag via `NUM_QUESTIONS`, meer dan 50 wordt afgekapt). Na elke **10 vragen** verschijnt een **tussenstand** met de ranglijst; de quizmaster drukt op zijn knop om verder te gaan. Na de laatste vraag volgt geen tussenstand maar direct de eindstand.
+7. **Aantal vragen**: aan het begin kiest de quizmaster 30, 50, 100 of 150 vragen (kort drukken = volgende keuze, 2 seconden vasthouden = starten; standaard staat 50 gemarkeerd). Zijn er minder vragen beschikbaar dan gekozen, dan speel je alle beschikbare vragen; het scherm meldt dat. Na elke **10 vragen** verschijnt een **tussenstand** met de ranglijst; de quizmaster drukt op zijn knop om verder te gaan. Na de laatste vraag volgt geen tussenstand maar direct de eindstand.
 8. De **eindstand** toont de ranglijst met de **winnaar** en de **verliezer**. Bij gelijke hoogste of laagste scores worden meerdere namen getoond ("Winnaars: Rood en Blauw"); hebben alle spelers evenveel punten, dan staat er "Gelijkspel". Quizmaster-knop = nieuw spel.
 
 ### Geluid
@@ -89,7 +89,8 @@ Per vraag staan de vraag en de antwoorden A-D op het scherm en loopt een timer v
 
 | Situatie | Korte druk | 2 s vasthouden |
 |---|---|---|
-| Startscherm | Start het spel | - |
+| Startscherm | Naar de keuze van het aantal vragen | - |
+| Keuze aantal vragen | Volgende keuze (30, 50, 100, 150) | Spel starten |
 | Speler heeft gebuzzerd, keuze staat nog niet vast | Reset: speler is af, anderen mogen (bijv. bij een verkeerd antwoord dat hardop gezegd wordt) | Vraag overslaan |
 | Net een fout antwoord | Retry voor de anderen | - |
 | Goed antwoord / antwoord getoond | Volgende vraag (of de tussenstand na elke 10 vragen) | - |
@@ -98,7 +99,7 @@ Per vraag staan de vraag en de antwoorden A-D op het scherm en loopt een timer v
 
 ## Instellingen (`config.py`)
 
-Pinnen, spelersnamen en -kleuren, tijd per vraag (`TIMER_SECONDS`), wachttijd voor het vastzetten van een keuze (`CONFIRM_SECONDS`), vasthoudtijd van de quizmaster om over te slaan (`HOLD_SECONDS`), geluid (`SOUND`, `SOUND_VOLUME`), aantal vragen (`NUM_QUESTIONS`, maximaal `MAX_QUESTIONS` = 50), tussenstand-interval (`INTERIM_EVERY` = 10), punten, categorieen (`CATEGORIES = ["Dieren", "Sport"]`) en `ELIMINATE_WRONG`.
+Pinnen, spelersnamen en -kleuren, tijd per vraag (`TIMER_SECONDS`), wachttijd voor het vastzetten van een keuze (`CONFIRM_SECONDS`), vasthoudtijd van de quizmaster om over te slaan (`HOLD_SECONDS`), geluid (`SOUND`, `SOUND_VOLUME`), wachttijd voor de vraag (`START_DELAY_SECONDS`), keuzes voor het aantal vragen (`QUESTION_CHOICES`, standaard `DEFAULT_CHOICE`, maximaal `MAX_QUESTIONS` = 150), tussenstand-interval (`INTERIM_EVERY` = 10), punten, categorieen (`CATEGORIES = ["Dieren", "Sport"]`) en `ELIMINATE_WRONG`.
 
 Let op: met 4 antwoorden en 4 spelers blijft voor de vierde speler na 3 fouten nog maar 1 optie over (de goede). Zet `ELIMINATE_WRONG = False` als je dat niet wilt.
 
@@ -108,9 +109,13 @@ De vragen op de site zijn **open vragen met 1 antwoord**. Het programma maakt er
 
 - **Getal of jaartal**: getallen in de buurt, met wisselende afstand (8 -> 6, 9, 11; 1945 -> 1942, 1948, 1935).
 - **Tekst met een getal** (bijv. "9 weken"): alleen het getal verandert ("7 weken", "12 weken").
-- **Overige antwoorden**: kandidaten uit alle andere vragen, gerangschikt op gelijkenis in vorm (zelfde beginwoord als "De"/"Een"/"In"), aantal woorden, lengte en beginletters. Uit de meest gelijkende kandidaten wordt willekeurig gekozen, en een fout antwoord dat al vaak gebruikt is, wordt minder snel nog eens gekozen. Elk spel krijgt dus andere opties.
+- **Overige antwoorden**: kandidaten uit de **andere vragen van dezelfde categorie**, gerangschikt op gelijkenis in vorm (zelfde beginwoord als "De"/"Een"/"In"), aantal woorden, lengte en beginletters. Heeft een categorie te weinig antwoorden, dan wordt pas aangevuld uit andere categorieen. Uit de meest gelijkende kandidaten wordt willekeurig gekozen, en een fout antwoord dat al vaak gebruikt is, wordt minder snel nog eens gekozen. Elk spel krijgt dus andere opties.
 
 Het blijft automatisch werk: soms is een foute optie toevallig ook (deels) juist. Wil je volledige controle, zet bij een vraag in `vragen.json` zelf een lijst `"opties": [...]` die het goede antwoord bevat.
+
+## Hoeveel vragen zijn er?
+
+De gratis pagina's van De Online Pubquiz bevatten samen **9 categorieen met elk 10 vragen, dus circa 90 vragen**. Daarmee kun je 30 of 50 vragen spelen, maar bij de keuze 100 of 150 krijg je alle ~90 beschikbare vragen. Wil je echt 100 of 150 verschillende vragen, voeg dan eigen vragen toe aan `vragen.json` (zelfde opbouw: `categorie`, `vraag`, `antwoord`). Ze worden op dezelfde manier meerkeuze gemaakt; zet per categorie minstens 6 vragen, zodat de foute antwoorden uit dezelfde categorie komen.
 
 ## Probleemoplossing
 

@@ -16,8 +16,8 @@ import pygame
 import config
 from audio import Audio
 from hardware import Hardware
-from quizlogic import (QuizGame, load_items, INTRO, VRAAG, FOUT, GOED,
-                       ONTHULD, TUSSEN, EINDE)
+from quizlogic import (QuizGame, load_items, INTRO, KEUZE, AFTELLEN, VRAAG, FOUT,
+                       GOED, ONTHULD, TUSSEN, EINDE)
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 BG = (15, 23, 42)
@@ -96,6 +96,10 @@ class UI:
         self.s.fill(BG)
         if game.state == INTRO:
             self.intro()
+        elif game.state == KEUZE:
+            self.choose(game, now)
+        elif game.state == AFTELLEN:
+            self.countdown(game, now)
         elif game.state in (TUSSEN, EINDE):
             self.standings(game)
         else:
@@ -118,6 +122,45 @@ class UI:
         ]
         for i, r in enumerate(rules):
             self.text(r, 34, GREY, W // 2, (0.52 + i * 0.075) * H)
+
+    def countdown(self, game, now):
+        """Wachttijd voor de vraag: de vraag zelf is nog verborgen."""
+        W, H = self.W, self.H
+        self.text("Vraag %d/%d" % (game.index + 1, len(game.round)), 40, GREY, W // 2, 0.14 * H)
+        self.text("Maak je klaar!", 90, WHITE, W // 2, 0.30 * H)
+        self.text("%d" % (game.countdown_left(now) + 0.999), 330, AMBER, W // 2, 0.58 * H)
+        self.text("Straks: wie het eerst drukt mag antwoorden", 32, GREY, W // 2, 0.83 * H)
+
+    def choose(self, game, now):
+        """Quizmaster kiest het aantal vragen."""
+        W, H, u = self.W, self.H, self.u
+        self.text("Hoeveel vragen?", 100, WHITE, W // 2, 0.14 * H)
+        opts = game.choices()
+        gap = int(24 * u)
+        bw = int(0.19 * W)
+        total = bw * len(opts) + gap * (len(opts) - 1)
+        x0 = (W - total) // 2
+        for i, n in enumerate(opts):
+            r = pygame.Rect(x0 + i * (bw + gap), int(0.27 * H), bw, int(0.24 * H))
+            sel = i == game.choice_idx
+            pygame.draw.rect(self.s, AMBER if sel else PANEL, r, border_radius=int(18 * u))
+            self.text(str(n), 120, DARK if sel else WHITE, r.centerx, r.centery)
+        n_play = game.chosen_count()
+        if n_play < opts[game.choice_idx]:
+            note = "Er zijn maar %d vragen beschikbaar: je krijgt ze allemaal" % n_play
+        else:
+            note = "%d vragen beschikbaar" % game.available()
+        self.text(note, 34, GREY, W // 2, 0.59 * H)
+        self.text("Quizmaster: kort drukken = volgende keuze   |   %g s vasthouden = starten"
+                  % config.HOLD_SECONDS, 34, AMBER, W // 2, 0.68 * H)
+        hi = game.hold_info(now)
+        if hi and hi[1] > 0.12:
+            hb = pygame.Rect(int(0.3 * W), int(0.74 * H), int(0.4 * W), int(0.03 * H))
+            pygame.draw.rect(self.s, PANEL, hb, border_radius=int(6 * u))
+            hf = hb.copy()
+            hf.w = int(hb.w * hi[1])
+            pygame.draw.rect(self.s, AMBER, hf, border_radius=int(6 * u))
+            self.text("Spel starten...", 26, GREY, W // 2, hb.bottom + 16 * u)
 
     def standings(self, game):
         """Tussenstand (na elke 10 vragen) en eindstand met winnaar en verliezer."""

@@ -21,10 +21,14 @@ PLAYER_COLORS = [(220, 53, 69), (40, 167, 69), (52, 120, 246), (245, 190, 25)]
 TIMER_SECONDS = 20       # tijd per vraag (ook na een retry opnieuw 20 s)
 CONFIRM_SECONDS = 2.0    # zo lang niet meer drukken = gekozen antwoord staat vast
 HOLD_SECONDS = 2.0       # quizmaster: zo lang vasthouden tijdens een vraag = overslaan
-NUM_QUESTIONS = 50       # vragen per spel
-MAX_QUESTIONS = 50       # harde bovengrens, ook als je NUM_QUESTIONS hoger zet
+QUESTION_CHOICES = [30, 50, 100, 150]   # keuze voor de quizmaster aan het begin
+DEFAULT_CHOICE = 1       # welke optie eerst is gemarkeerd (0 = eerste, 1 = tweede, ...)
+NUM_QUESTIONS = 50       # alleen gebruikt als er geen keuze gemaakt wordt (tests)
+MAX_QUESTIONS = 150      # harde bovengrens
 INTERIM_EVERY = 10       # tussenstand na elke zoveel vragen
 NUM_OPTIONS = 4          # antwoordkeuzes per vraag (A, B, C, D)
+START_DELAY_SECONDS = 3  # wachttijd (met aftellen) voordat een vraag getoond wordt; 0 = uit
+DELAY_EVERY_QUESTION = True   # False = alleen voor de eerste vraag van het spel
 POINTS_CORRECT = 1
 ELIMINATE_WRONG = True   # fout gekozen optie vervalt voor de volgende spelers
 CATEGORIES = []          # leeg = alle categorieen, bijv. ["Dieren", "Sport"]

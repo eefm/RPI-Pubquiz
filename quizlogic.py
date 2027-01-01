@@ -13,8 +13,8 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import List
 
-INTRO, VRAAG, FOUT, GOED, ONTHULD, TUSSEN, EINDE = (
-    "intro", "vraag", "fout", "goed", "onthuld", "tussen", "einde")
+INTRO, KEUZE, AFTELLEN, VRAAG, FOUT, GOED, ONTHULD, TUSSEN, EINDE = (
+    "intro", "keuze", "aftellen", "vraag", "fout", "goed", "onthuld", "tussen", "einde")
 
 _NUM = re.compile(r"^-?\d+$")
 _NUM_ANY = re.compile(r"^-?\d+([.,]\d+)?$")
@@ -63,7 +63,7 @@ def _near_numbers(v, rng, k):
     return top[:k]
 
 
-def _similarity_cost(a, correct, same_cat, rng, used):
+def _similarity_cost(a, correct, rng, used):
     """Lager = lijkt meer op het juiste antwoord (vorm, lengte, beginletters)."""
     wa, wc = a.split(), correct.split()
     cost = 0.0
@@ -74,8 +74,6 @@ def _similarity_cost(a, correct, same_cat, rng, used):
     if a[:1].isupper() != correct[:1].isupper():
         cost += 2
     cost -= 4 * difflib.SequenceMatcher(None, a.lower(), correct.lower()).ratio()
-    if not same_cat:
-        cost += 1.5
     cost += used.get(a, 0) * 2                  # vermijd steeds dezelfde missers
     cost += rng.random() * 3                    # variatie tussen spellen
     return cost
@@ -86,8 +84,10 @@ def build_options(item, pool, n, rng, used=None):
 
     - getal of jaartal: getallen in de buurt (bv. 1945 -> 1943, 1948, 1939)
     - tekst met een getal erin ("9 weken"): het getal wordt aangepast
-    - overig: antwoorden van andere vragen, gekozen op overeenkomst in vorm,
-      lengte en beginletters, met willekeurige variatie
+    - overig: antwoorden van andere vragen UIT DEZELFDE CATEGORIE, gekozen op
+      overeenkomst in vorm, lengte en beginletters, met willekeurige variatie.
+      Alleen als die categorie te weinig antwoorden heeft, wordt aangevuld
+      met de meest gelijkende antwoorden uit andere categorieen.
     Heeft de vraag een eigen lijst 'opties', dan wordt die gebruikt.
     """
     used = used if used is not None else {}
@@ -116,18 +116,21 @@ def build_options(item, pool, n, rng, used=None):
             for c in _near_numbers(int(m.group()), rng, n - 1):
                 add(correct[: m.start()] + str(c) + correct[m.end():])
 
-    if len(wrong) < n - 1:
-        is_num = bool(_NUM_ANY.match(correct))
+    is_num = bool(_NUM_ANY.match(correct))
+    for same_cat in (True, False):               # eerst alleen de eigen categorie
+        if len(wrong) >= n - 1:
+            break
         cands = []
         for p in pool:
             a = p["antwoord"].strip()
             na = _norm(a)
+            if (p.get("categorie") == item.get("categorie")) != same_cat:
+                continue
             if na in seen or bool(_NUM_ANY.match(a)) != is_num:
                 continue
             if na in _norm(correct) or _norm(correct) in na:
                 continue                         # "kip" vs "de kip" = onduidelijk
-            same = p.get("categorie") == item.get("categorie")
-            cands.append((_similarity_cost(a, correct, same, rng, used), a))
+            cands.append((_similarity_cost(a, correct, rng, used), a))
         cands.sort()
         ordered = [a for _, a in cands]
         near = ordered[: max(3 * (n - 1), 8)]     # de meest gelijkende kandidaten...
@@ -152,6 +155,7 @@ class QuizGame:
         self.down = {}          # btn -> {"t": tijd, "consumed": bool}
         self.round: List[Question] = []
         self.index = -1
+        self.choice_idx = 0
         self._used = Counter()
         self.sounds = []
         self._clear_question()
@@ -166,7 +170,14 @@ class QuizGame:
         self.timer_start = 0.0
         self.last_move = 0.0
         self._last_sec = None
+        self.countdown_start = 0.0
+        self._cd_sec = None
         self.message = ""
+
+    def countdown_left(self, now):
+        if self.state != AFTELLEN:
+            return 0.0
+        return max(0.0, getattr(self.cfg, "START_DELAY_SECONDS", 3) - (now - self.countdown_start))
 
     def pop_sounds(self):
         out, self.sounds = self.sounds, []
@@ -194,6 +205,11 @@ class QuizGame:
     def hold_info(self, now):
         """(knop, fractie 0..1): voortgang van 'keuze wordt vastgezet' (speler)
         of van een lange druk van de quizmaster (overslaan)."""
+        if self.state == KEUZE:
+            d = self.down.get(self.qm)
+            if d and not d["consumed"]:
+                return self.qm, min(1.0, (now - d["t"]) / self.cfg.HOLD_SECONDS)
+            return None
         if self.state != VRAAG:
             return None
         if self.buzzer is not None and self.cursor is not None:
@@ -204,14 +220,28 @@ class QuizGame:
         return None
 
     # ---- spelverloop -----------------------------------------------------
-    def start_game(self, now):
+    def _pool(self):
         pool = [i for i in self.items
                 if not self.cfg.CATEGORIES or i.get("categorie") in self.cfg.CATEGORIES]
-        if not pool:
-            pool = list(self.items)
+        return pool or list(self.items)
+
+    def available(self):
+        """Aantal beschikbare vragen (na categorie-filter)."""
+        return len(self._pool())
+
+    def choices(self):
+        return list(getattr(self.cfg, "QUESTION_CHOICES", [30, 50, 100, 150]))
+
+    def chosen_count(self):
+        """Aantal vragen dat het spel daadwerkelijk krijgt bij de gemarkeerde keuze."""
+        return min(self.choices()[self.choice_idx], self.available(),
+                   getattr(self.cfg, "MAX_QUESTIONS", 150))
+
+    def start_game(self, now, count=None):
+        pool = self._pool()
         self.rng.shuffle(pool)
         self.round = []
-        limit = min(self.cfg.NUM_QUESTIONS, getattr(self.cfg, "MAX_QUESTIONS", 50))
+        limit = min(count or self.cfg.NUM_QUESTIONS, getattr(self.cfg, "MAX_QUESTIONS", 150))
         for it in pool[:limit]:
             opts, ci = build_options(it, self.items, self.cfg.NUM_OPTIONS, self.rng, self._used)
             self._used.update(o for j, o in enumerate(opts) if j != ci)
@@ -228,8 +258,14 @@ class QuizGame:
             self._clear_question()
             return
         self._clear_question()
-        self.timer_start = now
-        self.state = VRAAG
+        delay = getattr(self.cfg, "START_DELAY_SECONDS", 3)
+        every = getattr(self.cfg, "DELAY_EVERY_QUESTION", True)
+        if delay > 0 and (every or self.index == 0):
+            self.countdown_start = now           # eerst aftellen, vraag nog verborgen
+            self.state = AFTELLEN
+        else:
+            self.timer_start = now
+            self.state = VRAAG
 
     def _after_question(self, now):
         """Na elke INTERIM_EVERY vragen eerst een tussenstand (niet na de laatste)."""
@@ -301,8 +337,13 @@ class QuizGame:
 
     def _qm_short(self, now):
         s = self.state
-        if s == INTRO:
-            self.start_game(now)
+        if s == INTRO:                           # eerst: aantal vragen kiezen
+            self.state = KEUZE
+            self.choice_idx = min(getattr(self.cfg, "DEFAULT_CHOICE", 0),
+                                  len(self.choices()) - 1)
+        elif s == KEUZE:                         # korte druk = volgende keuze
+            self.choice_idx = (self.choice_idx + 1) % len(self.choices())
+            self.sounds.append("klik")
         elif s == VRAAG:
             if self.buzzer is not None:          # quizmaster: antwoord fout -> reset
                 self.locked.add(self.buzzer)
@@ -352,12 +393,28 @@ class QuizGame:
             self._qm_short(now)
 
     def tick(self, now):
-        # quizmaster lang indrukken tijdens een vraag = overslaan
+        # quizmaster lang indrukken: vraag overslaan (vraag) of starten (keuze)
         d = self.down.get(self.qm)
-        if (d and not d["consumed"] and self.state == VRAAG
-                and now - d["t"] >= self.cfg.HOLD_SECONDS):
-            d["consumed"] = True
-            self._skip(now)
+        if d and not d["consumed"] and now - d["t"] >= self.cfg.HOLD_SECONDS:
+            if self.state == VRAAG:              # lang indrukken = vraag overslaan
+                d["consumed"] = True
+                self._skip(now)
+            elif self.state == KEUZE:            # lang indrukken = spel starten
+                d["consumed"] = True
+                self.start_game(now, self.choices()[self.choice_idx])
+        if self.state == AFTELLEN:               # vraag verschijnt na de wachttijd
+            left = self.countdown_left(now)
+            if left <= 0:
+                self.timer_start = now           # de 20 s lopen pas nu
+                self._last_sec = None
+                self.state = VRAAG
+                self.sounds.append("start")
+            else:
+                sec = int(math.ceil(left))
+                if sec != self._cd_sec:
+                    self._cd_sec = sec
+                    self.sounds.append("aftel")
+            return
         if self.state != VRAAG:
             return
         # keuze staat vast als de speler even niet meer drukt
@@ -380,7 +437,7 @@ class QuizGame:
         out = [False] * n
         fast = int(now * 6) % 2 == 0
         slow = int(now * 1.5) % 2 == 0
-        if self.state == INTRO:
+        if self.state in (INTRO, KEUZE):
             out[int(now * 4) % n] = True
         elif self.state == VRAAG:
             if self.buzzer is None:

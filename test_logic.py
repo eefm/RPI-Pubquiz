@@ -3,7 +3,7 @@ import random
 import unittest
 
 from quizlogic import (QuizGame, build_options, INTRO, VRAAG, FOUT, GOED,
-                       ONTHULD, TUSSEN, EINDE)
+                       ONTHULD, TUSSEN, EINDE, KEUZE, AFTELLEN)
 
 ITEMS = [
     {"categorie": "Geo", "vraag": "Hoofdstad van Frankrijk?", "antwoord": "Parijs"},
@@ -27,6 +27,7 @@ class Cfg:
     NUM_OPTIONS = 4
     POINTS_CORRECT = 1
     CATEGORIES = []
+    START_DELAY_SECONDS = 0      # in de meeste tests geen wachttijd
 
 
 def new_game(cfg=Cfg):
@@ -197,7 +198,9 @@ class LogicTests(unittest.TestCase):
         self.assertEqual(g.scores[0], Cfg.NUM_QUESTIONS)
         tap(g, 4, t)
         self.assertEqual(g.state, INTRO)
-        tap(g, 4, t + 1)
+        tap(g, 4, t + 1)                     # naar de keuze van het aantal vragen
+        self.assertEqual(g.state, KEUZE)
+        hold(g, 4, t + 2)                    # 2 s vasthouden = starten
         self.assertEqual(g.state, VRAAG)
         self.assertEqual(g.scores, [0, 0, 0, 0])
 
@@ -295,6 +298,162 @@ class ScoreScreenTests(unittest.TestCase):
         g = new_game()
         g.scores = [2, 2, 2, 2]
         self.assertEqual(g.winners_losers(), ([], [], True))
+
+
+class CountdownTests(unittest.TestCase):
+    def make(self, every=True):
+        class C(Cfg):
+            START_DELAY_SECONDS = 3
+            DELAY_EVERY_QUESTION = every
+        g = QuizGame(ITEMS, C, random.Random(1))
+        g.start_game(10.0)
+        return g
+
+    def test_question_hidden_for_3_seconds_then_timer_starts(self):
+        g = self.make()
+        self.assertEqual(g.state, AFTELLEN)
+        g.tick(11.0)
+        g.tick(12.9)
+        self.assertEqual(g.state, AFTELLEN)
+        g.tick(13.0)
+        self.assertEqual(g.state, VRAAG)
+        self.assertAlmostEqual(g.time_left(13.0), 20.0, places=1)   # timer start pas nu
+
+    def test_buzzers_ignored_during_countdown(self):
+        g = self.make()
+        tap(g, 0, 11.0)
+        self.assertIsNone(g.buzzer)
+        g.tick(13.1)
+        self.assertEqual(g.state, VRAAG)
+        self.assertIsNone(g.buzzer)
+
+    def test_countdown_sounds_three_beeps_then_start(self):
+        g = self.make()
+        seen = []
+        t = 10.0
+        while g.state == AFTELLEN:
+            t += 0.1
+            g.tick(t)
+            seen += g.pop_sounds()
+        self.assertEqual(seen, ["aftel", "aftel", "aftel", "start"])
+
+    def test_countdown_before_every_next_question(self):
+        g = self.make()
+        g.tick(13.0)
+        tap(g, 0, 14.0)
+        pick_correct(g, 0, 15.0)
+        g.tick(20.0)
+        self.assertEqual(g.state, GOED)
+        tap(g, 4, 21.0)                      # quizmaster: volgende vraag
+        self.assertEqual(g.state, AFTELLEN)
+
+    def test_only_first_question_when_configured(self):
+        g = self.make(every=False)
+        g.tick(13.0)
+        tap(g, 0, 14.0)
+        pick_correct(g, 0, 15.0)
+        g.tick(20.0)
+        tap(g, 4, 21.0)
+        self.assertEqual(g.state, VRAAG)
+
+    def test_retry_has_no_countdown(self):
+        g = self.make()
+        g.tick(13.0)
+        tap(g, 0, 14.0)
+        pick_wrong(g, 0, 15.0)
+        g.tick(20.0)
+        tap(g, 4, 21.0)
+        self.assertEqual(g.state, VRAAG)
+
+
+class ChoiceTests(unittest.TestCase):
+    def setUp(self):
+        self.items = [{"categorie": "c%d" % (i % 4), "vraag": "v%d?" % i, "antwoord": "a%d" % i}
+                      for i in range(120)]
+
+        class C(Cfg):
+            QUESTION_CHOICES = [30, 50, 100, 150]
+            DEFAULT_CHOICE = 1
+            MAX_QUESTIONS = 150
+            INTERIM_EVERY = 10
+        self.C = C
+
+    def start_choice(self, presses):
+        g = QuizGame(self.items, self.C, random.Random(0))
+        tap(g, 4, 1.0)                       # intro -> keuze
+        self.assertEqual(g.state, KEUZE)
+        t = 2.0
+        for _ in range(presses):
+            tap(g, 4, t)
+            t += 0.5
+        hold(g, 4, t)
+        return g
+
+    def test_default_is_50(self):
+        g = self.start_choice(0)
+        self.assertEqual((g.state, len(g.round)), (VRAAG, 50))
+
+    def test_cycle_through_all_choices(self):
+        seen = []
+        for presses in range(4):
+            g = self.start_choice(presses)
+            seen.append(len(g.round))
+        # 50 (standaard), 100, 120 van 150 (maar 120 beschikbaar), 30
+        self.assertEqual(seen, [50, 100, 120, 30])
+
+    def test_choice_wraps_and_short_press_does_not_start(self):
+        g = QuizGame(self.items, self.C, random.Random(0))
+        tap(g, 4, 1.0)
+        tap(g, 4, 2.0)
+        self.assertEqual((g.state, g.choice_idx), (KEUZE, 2))
+        self.assertEqual(g.chosen_count(), 100)
+
+    def test_choice_150_with_fewer_questions(self):
+        g = QuizGame(self.items[:90], self.C, random.Random(0))
+        tap(g, 4, 1.0)
+        g.choice_idx = 3
+        self.assertEqual(g.chosen_count(), 90)
+        hold(g, 4, 2.0)
+        self.assertEqual(len(g.round), 90)
+
+    def test_interim_after_each_10_with_big_game(self):
+        g = self.start_choice(0)
+        t = 5.0
+        for _ in range(10):
+            t = play_round(g, 0, t)
+        self.assertEqual(g.state, TUSSEN)
+
+
+class CategoryTests(unittest.TestCase):
+    def test_wrong_answers_come_from_same_category(self):
+        items = []
+        for c, names in {"Dieren": ["De kat", "De hond", "De koe", "De kip", "Het paard", "De geit"],
+                         "Steden": ["Leiden", "Delft", "Zwolle", "Breda", "Gouda", "Tiel"]}.items():
+            items += [{"categorie": c, "vraag": "%s %d?" % (c, i), "antwoord": a}
+                      for i, a in enumerate(names)]
+        for seed in range(40):
+            for it in items:
+                opts, ci = build_options(it, items, 4, random.Random(seed))
+                cat_answers = {i["antwoord"] for i in items if i["categorie"] == it["categorie"]}
+                self.assertTrue(set(opts) <= cat_answers, (it["antwoord"], opts))
+                self.assertEqual(len(set(opts)), 4)
+
+    def test_fallback_when_category_too_small(self):
+        items = [{"categorie": "Klein", "vraag": "?", "antwoord": "Alfa"},
+                 {"categorie": "Klein", "vraag": "?", "antwoord": "Beta"},
+                 {"categorie": "Groot", "vraag": "?", "antwoord": "Gamma"},
+                 {"categorie": "Groot", "vraag": "?", "antwoord": "Delta"},
+                 {"categorie": "Groot", "vraag": "?", "antwoord": "Sigma"}]
+        opts, ci = build_options(items[0], items, 4, random.Random(1))
+        self.assertEqual(len(opts), 4)
+        self.assertIn("Beta", opts)          # eerst uit de eigen categorie
+        self.assertEqual(opts[ci], "Alfa")
+
+    def test_numbers_stay_near_even_with_category_rule(self):
+        items = [{"categorie": "A", "vraag": "?", "antwoord": "1945"},
+                 {"categorie": "A", "vraag": "?", "antwoord": "Rome"}]
+        opts, ci = build_options(items[0], items, 4, random.Random(1))
+        self.assertTrue(all(abs(int(o) - 1945) <= 50 for o in opts), opts)
 
 
 class OptionTests(unittest.TestCase):

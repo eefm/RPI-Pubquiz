@@ -48,6 +48,8 @@ class Audio:
                 "tik":      _wave(900, 0.05, 0.35 * v),
                 "tik_snel": _wave(1500, 0.07, 0.55 * v),
                 "klik":     _wave(600, 0.04, 0.30 * v),
+                "aftel":    _wave(700, 0.15, 0.50 * v),
+                "start":    _wave(1100, 0.35, 0.60 * v),
                 "buzz":     _wave(880, 0.18, 0.60 * v),
                 "goed":     _seq(_wave(660, 0.12, 0.5 * v), _wave(880, 0.12, 0.5 * v),
                                  _wave(1320, 0.25, 0.5 * v)),
